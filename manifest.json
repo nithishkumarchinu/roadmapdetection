@@ -1,0 +1,32 @@
+{
+  "name": "RoadGuard India — Road Hazard Detector",
+  "short_name": "RoadGuard",
+  "description": "Hands-free road hazard detection and voice alert PWA for two-wheeler riders in India. Detects potholes (pallam), speed breakers (medu), and road debris.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090d14",
+  "theme_color": "#090d14",
+  "categories": ["navigation", "utilities", "transportation"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

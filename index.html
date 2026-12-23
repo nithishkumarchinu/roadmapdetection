@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#090d14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="RoadGuard" />
+  <meta name="description" content="Hands-free road hazard detection and alert PWA for two-wheeler riders in India. Detects potholes (pallam), speed breakers (medu), and road debris." />
+  <title>RoadGuard India — Road Hazard Detector</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+
+  <!-- Leaflet.js CSS (free OpenStreetMap tiles, no API key required) -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="brand">
+        <img src="./icons/icon.svg" alt="RoadGuard India" class="brand-logo" />
+        <div class="brand-text">
+          <h1>RoadGuard <span>India</span></h1>
+          <p class="brand-sub">Pallam · Medu · Debris Detector</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button
+          id="cloudStatusBtn"
+          class="cloud-status-btn cloud-offline"
+          type="button"
+          title="Configure Supabase Cloud Sync"
+          aria-haspopup="dialog"
+          aria-controls="cloudModal"
+        >
+          <span class="cloud-dot" aria-hidden="true"></span>
+          <span id="cloudStatusText">Offline (Local Mode)</span>
+        </button>
+        <span id="statusBadge" class="status-badge status-idle">
+          <span class="status-dot"></span>
+          <span id="statusText">IDLE</span>
+        </span>
+        <button
+          id="voiceToggleBtn"
+          class="icon-btn"
+          type="button"
+          title="Toggle Voice Alerts"
+          aria-label="Toggle Voice Alerts"
+          aria-pressed="true"
+        >
+          <span id="voiceIcon" aria-hidden="true">🔊</span>
+        </button>
+        <button
+          id="installBtn"
+          class="install-btn hidden"
+          type="button"
+          aria-label="Install RoadGuard App"
+        >
+          Install
+        </button>
+      </div>
+    </header>
+
+    <!-- Active Hazard / Proximity Alert Banner -->
+    <div id="alertBanner" class="alert-banner hidden" role="alert" aria-live="assertive">
+      <span id="alertBannerIcon" class="alert-banner-icon" aria-hidden="true">⚠️</span>
+      <div class="alert-banner-body">
+        <strong id="alertBannerTitle">Warning</strong>
+        <span id="alertBannerMeta">Hazard ahead</span>
+      </div>
+    </div>
+
+    <main class="main-content">
+      <!-- 1. LIVE RIDE DASHBOARD -->
+      <section class="card dashboard-card" aria-label="Live Ride Dashboard">
+        <!-- Big Start / Stop Toggle Button -->
+        <button id="rideToggleBtn" class="ride-toggle-btn" type="button" aria-pressed="false">
+          <span class="ride-btn-icon" id="rideBtnIcon" aria-hidden="true">▶</span>
+          <span class="ride-btn-text">
+            <strong id="rideBtnLabel">START RIDE</strong>
+            <small id="rideBtnSub">Enable GPS, Motion Sensor &amp; Voice Alerts</small>
+          </span>
+        </button>
+
+        <!-- Phase 5 Quick Ride Controls: HUD Mode, Ride History & SOS Share -->
+        <div class="ride-controls-row">
+          <button id="hudModeBtn" class="ctrl-btn ctrl-hud hidden" type="button">
+            <span aria-hidden="true">🏍️</span> HUD Mode
+          </button>
+          <button id="rideHistoryBtn" class="ctrl-btn ctrl-history" type="button">
+            <span aria-hidden="true">🕒</span> Ride History
+          </button>
+          <button id="sosBtn" class="ctrl-btn ctrl-sos" type="button">
+            <span aria-hidden="true">🆘</span> SOS Share
+          </button>
+        </div>
+
+        <!-- Sensor & Permission Status Strip -->
+        <div id="sensorStrip" class="sensor-strip">
+          <span id="gpsStatusPill" class="mini-pill">GPS: Waiting</span>
+          <span id="motionStatusPill" class="mini-pill">Motion: Ready</span>
+          <span id="voiceStatusPill" class="mini-pill">Voice: ON</span>
+          <span id="wakeStatusPill" class="mini-pill hidden">Screen Awake</span>
+        </div>
+
+        <!-- Live Telemetry Grid -->
+        <div class="telemetry-grid">
+          <div class="telemetry-tile tile-speed">
+            <span class="tile-label">Speed</span>
+            <div class="tile-value-row">
+              <span id="speedValue" class="tile-value">0</span>
+              <span class="tile-unit">km/h</span>
+            </div>
+            <span id="speedSource" class="tile-meta">GPS speed</span>
+          </div>
+
+          <div class="telemetry-tile tile-accel">
+            <span class="tile-label">Vertical Z-Accel</span>
+            <div class="tile-value-row">
+              <span id="accelValue" class="tile-value">0.0</span>
+              <span class="tile-unit">m/s²</span>
+            </div>
+            <div class="accel-meter" aria-hidden="true">
+              <div class="accel-meter-center"></div>
+              <div id="accelMeterBar" class="accel-meter-bar"></div>
+            </div>
+          </div>
+
+          <div class="telemetry-tile tile-hazards">
+            <span class="tile-label">Ride Hazards</span>
+            <div class="tile-value-row">
+              <span id="rideHazardsValue" class="tile-value">0</span>
+              <span class="tile-unit">this ride</span>
+            </div>
+            <span id="totalHazardsMeta" class="tile-meta">0 saved total</span>
+          </div>
+
+          <div class="telemetry-tile tile-gps">
+            <span class="tile-label">GPS Coordinates</span>
+            <div id="gpsCoordsValue" class="tile-coords">--.-----, --.-----</div>
+            <span id="gpsAccuracyMeta" class="tile-meta">No fix yet</span>
+          </div>
+        </div>
+
+        <!-- Road Safety Score Widget (Phase 4) -->
+        <div id="safetyScoreCard" class="safety-score-card score-smooth" aria-live="polite">
+          <div class="score-main">
+            <div class="score-number-wrap">
+              <span id="safetyScoreValue" class="score-number">100</span>
+              <span class="score-out-of">/100</span>
+            </div>
+            <div class="score-info">
+              <div class="score-title-row">
+                <span class="score-label">Road Safety Score</span>
+                <span id="safetyScoreBadge" class="score-badge">Smooth</span>
+              </div>
+              <div class="score-bar-track" aria-hidden="true">
+                <div id="safetyScoreBar" class="score-bar-fill" style="width: 100%"></div>
+              </div>
+              <p id="safetyScoreMeta" class="score-meta">Current ride · No hazards deducted yet</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Real-Time Z-Axis Waveform Chart -->
+        <div class="waveform-panel">
+          <div class="panel-header">
+            <h2>Live Vertical Acceleration</h2>
+            <div class="chart-legend">
+              <span class="legend-chip chip-medu">+ Medu</span>
+              <span class="legend-chip chip-pallam">− Pallam</span>
+            </div>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="accelChart" height="150"></canvas>
+          </div>
+
+          <!-- Sensitivity Slider -->
+          <div class="sensitivity-control">
+            <div class="sensitivity-header">
+              <label for="sensitivitySlider">Bump Detection Sensitivity</label>
+              <span id="sensitivityLabel" class="sensitivity-badge">Medium (6.5 m/s²)</span>
+            </div>
+            <input
+              id="sensitivitySlider"
+              type="range"
+              min="1"
+              max="3"
+              step="1"
+              value="2"
+              aria-label="Detection Sensitivity: Low, Medium, or High"
+            />
+            <div class="slider-ticks" aria-hidden="true">
+              <span>Low (Rough Roads)</span>
+              <span>Medium</span>
+              <span>High (Smooth)</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. QUICK MANUAL LOG & LAPTOP DEMO MODE -->
+      <section class="card actions-card" aria-label="Quick Log and Demo Mode">
+        <div class="actions-grid">
+          <button id="logDebrisBtn" class="action-btn action-debris" type="button">
+            <span class="action-icon" aria-hidden="true">🪨</span>
+            <span class="action-text">
+              <strong>Log Stone / Debris</strong>
+              <small>Pin hazard at current GPS</small>
+            </span>
+          </button>
+
+          <button id="simulateBtn" class="action-btn action-simulate" type="button" aria-pressed="false">
+            <span class="action-icon" id="simulateIcon" aria-hidden="true">🧪</span>
+            <span class="action-text">
+              <strong id="simulateLabel">Simulate Ride &amp; Bump</strong>
+              <small id="simulateSub">Test GPS, chart, map &amp; voice on laptop</small>
+            </span>
+          </button>
+        </div>
+
+        <!-- Extra Test Triggers Shown During Simulation -->
+        <div id="simControls" class="sim-controls hidden">
+          <span class="sim-controls-label">Manual demo spikes:</span>
+          <button id="simPotholeBtn" class="chip-btn chip-btn-red" type="button">↓ Trigger Pothole</button>
+          <button id="simBreakerBtn" class="chip-btn chip-btn-orange" type="button">↑ Trigger Medu</button>
+          <button id="simVoiceBtn" class="chip-btn chip-btn-blue" type="button">🔊 Test Voice</button>
+        </div>
+      </section>
+
+      <!-- 3. INTERACTIVE HAZARD MAP -->
+      <section class="card map-card" aria-label="Interactive Hazard Map">
+        <div class="panel-header">
+          <h2>Hazard Map</h2>
+          <div class="map-toolbar">
+            <button id="mapFollowBtn" class="small-btn active" type="button" title="Follow rider location">Follow</button>
+            <button id="mapHeatmapBtn" class="small-btn" type="button" title="Toggle hazard density heatmap" aria-pressed="false">Heatmap</button>
+            <button id="mapFitBtn" class="small-btn" type="button" title="Zoom to show all hazards">Fit All</button>
+            <button id="mapThemeBtn" class="small-btn" type="button" title="Switch Dark / Day map tiles">Day Map</button>
+          </div>
+        </div>
+
+        <div id="map" class="hazard-map" role="application" aria-label="Map of detected road hazards"></div>
+        <div id="mapOfflineNotice" class="map-offline-notice hidden">
+          Map tiles require internet. Hazards are still being logged locally.
+        </div>
+
+        <div class="map-legend" aria-label="Map pin legend">
+          <span class="legend-item"><span class="pin-dot dot-red"></span>High Pothole (Pallam)</span>
+          <span class="legend-item"><span class="pin-dot dot-coral"></span>Low/Med Pothole</span>
+          <span class="legend-item"><span class="pin-dot dot-orange"></span>Speed Breaker (Medu)</span>
+          <span class="legend-item"><span class="pin-dot dot-yellow"></span>Stone / Debris</span>
+          <span class="legend-item"><span class="pin-dot dot-rider"></span>You</span>
+        </div>
+      </section>
+
+      <!-- 4. SAVED HAZARDS & CSV EXPORT -->
+      <section class="card log-card" aria-label="Logged Hazards and Export">
+        <div class="panel-header log-header">
+          <div>
+            <h2>Saved Hazards</h2>
+            <p class="panel-sub">
+              <span id="logCountText">0 pins</span> ·
+              <span id="verifyCountText">0 crowd confirmations</span>
+              (15m merge radius)
+            </p>
+          </div>
+          <div class="log-actions">
+            <button id="generateReportBtn" class="report-btn" type="button">
+              <span aria-hidden="true">📄</span> Generate Authority Report
+            </button>
+            <button id="exportCsvBtn" class="export-btn" type="button">
+              <span aria-hidden="true">⬇</span> Export Hazards (CSV)
+            </button>
+            <button id="clearAllBtn" class="danger-outline-btn" type="button" title="Delete all saved hazards">
+              Clear
+            </button>
+          </div>
+        </div>
+
+        <div id="hazardList" class="hazard-list">
+          <div class="empty-state">
+            <p>No hazards logged yet.</p>
+            <small>Tap <strong>Start Ride</strong> on your phone or <strong>Simulate Ride &amp; Bump</strong> to test on a laptop.</small>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Safety Footer -->
+    <footer class="app-footer">
+      <p>
+        <strong>Safety First:</strong> Mount your phone securely and start/stop rides only when parked.
+        Keep your eyes on the road and rely on voice alerts while riding. All data is stored locally in your browser.
+      </p>
+    </footer>
+  </div>
+
+  <!-- Cloud Sync Config Modal (Optional Supabase) -->
+  <div id="cloudModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cloudModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="cloudModalTitle">☁ Cloud Sync (Supabase)</h2>
+          <p class="modal-sub">Share hazards with nearby riders · Optional offline-first sync</p>
+        </div>
+        <button id="cloudModalCloseBtn" class="icon-btn modal-close-btn" type="button" aria-label="Close Cloud Settings">✕</button>
+      </div>
+
+      <div class="cloud-summary">
+        <div class="cloud-summary-item">
+          <span>Status</span>
+          <strong id="cloudDetailStatus">Offline (Local Mode)</strong>
+        </div>
+        <div class="cloud-summary-item">
+          <span>Pending Queue</span>
+          <strong id="cloudQueueCount">0</strong>
+        </div>
+        <div class="cloud-summary-item">
+          <span>Last Synced</span>
+          <strong id="cloudLastSync">Never</strong>
+        </div>
+      </div>
+
+      <form id="cloudConfigForm" class="cloud-form" novalidate>
+        <div class="form-field">
+          <label for="supabaseUrlInput">SUPABASE_URL</label>
+          <input
+            id="supabaseUrlInput"
+            type="url"
+            placeholder="https://your-project-id.supabase.co"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+
+        <div class="form-field">
+          <div class="label-row">
+            <label for="supabaseKeyInput">SUPABASE_ANON_KEY</label>
+            <button id="toggleKeyVisibilityBtn" class="text-link-btn" type="button">Show</button>
+          </div>
+          <input
+            id="supabaseKeyInput"
+            type="password"
+            placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+
+        <p class="cloud-note">
+          Keys are saved locally in your browser (or set in <code>config.js</code>). Use only your public
+          <strong>anon</strong> key — never your <code>service_role</code> key. Offline hazards stay queued
+          and upload automatically when internet returns. <em>Demo Mode pins stay local only</em>; use a real
+          ride or <strong>Log Stone / Debris</strong> to test cloud sync.
+        </p>
+
+        <div class="modal-actions">
+          <button id="cloudSaveBtn" class="export-btn modal-primary-btn" type="submit">Save &amp; Connect</button>
+          <button id="cloudSyncNowBtn" class="small-btn modal-sec-btn" type="button">Sync Now</button>
+          <button id="cloudClearBtn" class="danger-outline-btn" type="button">Clear</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Authority Report Preview Modal (Phase 4 — Printable PDF) -->
+  <div id="reportModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
+    <div class="modal-card report-modal-card">
+      <div class="modal-header no-print">
+        <div>
+          <h2 id="reportModalTitle">📄 Authority Hazard Report</h2>
+          <p class="modal-sub">Ready for NHAI, State Highways Dept. or Municipal Corporation</p>
+        </div>
+        <button id="reportModalCloseBtn" class="icon-btn modal-close-btn" type="button" aria-label="Close Report Modal">✕</button>
+      </div>
+
+      <div class="report-toolbar no-print">
+        <button id="printReportBtn" class="export-btn report-tool-btn" type="button">
+          <span aria-hidden="true">🖨</span> Print / Save as PDF
+        </button>
+        <button id="copyComplaintBtn" class="report-btn report-tool-btn" type="button">
+          <span aria-hidden="true">📋</span> Copy Complaint Text
+        </button>
+      </div>
+
+      <div id="authorityReportContent" class="report-document">
+        <!-- Populated dynamically by app.js -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Phase 5: Minimal Full-Screen Riding HUD Mode -->
+  <div id="hudOverlay" class="hud-overlay hud-safe hidden" role="dialog" aria-modal="true" aria-label="Minimal Riding HUD">
+    <div class="hud-top">
+      <span id="hudModeLabel" class="hud-pill">LIVE HUD</span>
+      <span id="hudHazardCount" class="hud-pill">0 Hazards</span>
+    </div>
+
+    <div class="hud-center">
+      <div class="hud-speed-block">
+        <div id="hudSpeedValue" class="hud-speed-value">0</div>
+        <div class="hud-speed-unit">km/h</div>
+      </div>
+
+      <div id="hudAlertCard" class="hud-alert-card hud-card-safe">
+        <div id="hudAlertIcon" class="hud-alert-icon" aria-hidden="true">✓</div>
+        <div id="hudAlertText" class="hud-alert-text">Path Clear</div>
+        <div id="hudAlertSub" class="hud-alert-sub">Monitoring road ahead</div>
+      </div>
+    </div>
+
+    <div class="hud-actions">
+      <button id="hudVoiceBtn" class="hud-btn hud-btn-voice" type="button" aria-pressed="true">
+        <span id="hudVoiceIcon" aria-hidden="true">🔊</span>
+        <span id="hudVoiceText">Voice Mute</span>
+      </button>
+      <button id="hudExitBtn" class="hud-btn hud-btn-exit" type="button">
+        <span aria-hidden="true">✕</span>
+        <span>Exit HUD</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Phase 5: Ride History Modal -->
+  <div id="rideHistoryModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rideHistoryTitle">
+    <div class="modal-card history-modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="rideHistoryTitle">🕒 Ride History</h2>
+          <p class="modal-sub">Saved locally on this device · Compare road safety across rides</p>
+        </div>
+        <button id="rideHistoryCloseBtn" class="icon-btn modal-close-btn" type="button" aria-label="Close Ride History">✕</button>
+      </div>
+
+      <div class="history-toolbar">
+        <span id="rideHistoryCount" class="panel-sub">0 rides recorded</span>
+        <button id="clearHistoryBtn" class="danger-outline-btn" type="button">Clear History</button>
+      </div>
+
+      <div id="rideHistoryList" class="history-list">
+        <div class="empty-state">
+          <p>No rides saved yet.</p>
+          <small>Stop a live ride or Demo Mode session to log its summary here.</small>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Phase 5: Emergency Location Share (SOS) Modal -->
+  <div id="sosModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sosModalTitle">
+    <div class="modal-card sos-modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="sosModalTitle">🆘 Emergency Location Share (SOS)</h2>
+          <p class="modal-sub">Share your live GPS coordinates &amp; Google Maps link immediately</p>
+        </div>
+        <button id="sosModalCloseBtn" class="icon-btn modal-close-btn" type="button" aria-label="Close SOS Modal">✕</button>
+      </div>
+
+      <div class="sos-location-box">
+        <span class="tile-label">Current GPS Location</span>
+        <strong id="sosCoordsText" class="sos-coords">Acquiring GPS location…</strong>
+        <a id="sosMapsLink" class="sos-map-link hidden" href="#" target="_blank" rel="noopener">Open in Google Maps</a>
+      </div>
+
+      <div class="form-field">
+        <label for="sosMessagePreview">Pre-filled Emergency Message</label>
+        <textarea id="sosMessagePreview" class="sos-textarea" readonly></textarea>
+      </div>
+
+      <div class="sos-actions">
+        <button id="sosCopyBtn" class="report-btn sos-action-btn" type="button">
+          <span aria-hidden="true">📋</span> Copy Link
+        </button>
+        <a id="sosWhatsAppBtn" class="export-btn sos-action-btn sos-wa-btn" href="#" target="_blank" rel="noopener">
+          <span aria-hidden="true">💬</span> WhatsApp
+        </a>
+        <a id="sosSmsBtn" class="small-btn sos-action-btn sos-sms-btn" href="#">
+          <span aria-hidden="true">✉</span> SMS
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Leaflet.js + Leaflet.heat (free CDN, graceful fallback if offline) -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+  <script
+    src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"
+    crossorigin=""
+  ></script>
+  <script src="./config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
